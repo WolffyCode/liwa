@@ -12,13 +12,11 @@ import {
 } from "../../workspace-registry-model.js";
 import {
   createPersistedWorkspaceRecord,
-  ProjectPurposeConflictError,
   type PersistedProjectRecord,
   type PersistedWorkspaceRecord,
   type ProjectRegistry,
   type WorkspaceRegistry,
 } from "../../workspace-registry.js";
-import type { ChatDirectory } from "../../chats/directory.js";
 import type { WorkspaceGitService } from "../../workspace-git-service.js";
 import type { CreatePaseoWorktreeWorkflowResult } from "../../worktree-session.js";
 import { deriveProjectKey } from "../../project-key.js";
@@ -45,6 +43,15 @@ export interface ImportWorkspaceResult<T> {
   createdWorkspace: PersistedWorkspaceRecord | null;
 }
 
+interface CreateDirectoryWorkspaceContext {
+  expectsInitialAgent?: boolean;
+  workspaceId?: string;
+  metadata?: Record<string, JsonValue>;
+  background?: boolean;
+  callerWorkspaceId?: string;
+  inheritWorktreeProject?: boolean;
+}
+
 export interface CreateWorktreeWorkspaceInput {
   sourceCwd: string;
   projectId?: string;
@@ -54,6 +61,7 @@ export interface CreateWorktreeWorkspaceInput {
   worktreeRoot: string;
   branch: string | null;
   baseBranch: string | null;
+  worktreeManagerPluginId?: string | null;
   title: string | null;
   metadata?: Record<string, JsonValue>;
   expectsInitialAgent?: boolean;
@@ -61,21 +69,6 @@ export interface CreateWorktreeWorkspaceInput {
   background?: boolean;
   callerWorkspaceId?: string;
 }
-
-export interface CreateChatWorkspaceInput {
-  directory: ChatDirectory;
-  workspaceId: string;
-  title: string | null;
-  metadata?: Record<string, JsonValue>;
-  expectsInitialAgent?: boolean;
-  background?: boolean;
-  callerWorkspaceId?: string;
-}
-
-// The private project and an untitled chat both need a name before anything better exists;
-// the first prompt or the generated title replaces the chat's.
-const CHAT_PROJECT_DISPLAY_NAME = "Chats";
-const CHAT_WORKSPACE_DISPLAY_NAME = "New chat";
 
 export interface WorkspaceProvisioningService {
   runInImportWorkspace<T>(
@@ -88,18 +81,11 @@ export interface WorkspaceProvisioningService {
     cwd: string,
     title?: string | null,
     projectId?: string,
-    context?: {
-      expectsInitialAgent?: boolean;
-      workspaceId?: string;
-      metadata?: Record<string, JsonValue>;
-      background?: boolean;
-      callerWorkspaceId?: string;
-    },
+    context?: CreateDirectoryWorkspaceContext,
   ): Promise<PersistedWorkspaceRecord>;
   createWorkspaceForWorktree(
     input: CreateWorktreeWorkspaceInput,
   ): Promise<PersistedWorkspaceRecord>;
-  createWorkspaceForChat(input: CreateChatWorkspaceInput): Promise<PersistedWorkspaceRecord>;
   findOrCreateProjectForDirectory(cwd: string): Promise<PersistedProjectRecord>;
   ensureWorkspaceRecordUnarchived(
     workspace: PersistedWorkspaceRecord,
@@ -248,8 +234,6 @@ export function createWorkspaceProvisioningService(deps: {
     const project = await projectRegistry.get(projectId);
     if (!project) throw new WorkspaceProvisioningError("unknown_project", projectId);
     if (project.archivedAt) throw new WorkspaceProvisioningError("archived_project", projectId);
-    // Only chat allocation places workspaces in the private chat project.
-    if (project.purpose === "chat") throw new ProjectPurposeConflictError(projectId);
     return project;
   }
 
@@ -274,33 +258,50 @@ export function createWorkspaceProvisioningService(deps: {
     cwd: string,
     title?: string | null,
     projectId?: string,
-    context?: {
-      expectsInitialAgent?: boolean;
-      workspaceId?: string;
-      metadata?: Record<string, JsonValue>;
-      background?: boolean;
-      callerWorkspaceId?: string;
-    },
+    context?: CreateDirectoryWorkspaceContext,
   ): Promise<PersistedWorkspaceRecord> {
     const normalizedCwd = resolve(cwd);
     const checkout = await workspaceGitService.getCheckout(normalizedCwd);
-    const project = projectId
-      ? await refreshProjectKind(await requireActiveProject(projectId), normalizedCwd, checkout)
-      : // COMPAT(workspaceCreateMissingProjectId): added in v0.1.107, remove after 2027-01-15.
-        await findOrCreateProjectForDirectory(normalizedCwd);
+    let project: PersistedProjectRecord;
+    if (projectId) {
+      project = await refreshProjectKind(
+        await requireActiveProject(projectId),
+        normalizedCwd,
+        checkout,
+      );
+    } else if (
+      context?.inheritWorktreeProject &&
+      checkout.isPaseoOwnedWorktree &&
+      checkout.mainRepoRoot
+    ) {
+      project = await resolveSourceProjectForWorktree({
+        sourceCwd: normalizedCwd,
+        repoRoot: checkout.mainRepoRoot,
+      });
+    } else {
+      // COMPAT(workspaceCreateMissingProjectId): added in v0.1.107, remove after 2027-01-15.
+      project = await findOrCreateProjectForDirectory(normalizedCwd);
+    }
     const create = async () => {
       const baseMetadata =
         checkout.isGit && checkout.isPaseoOwnedWorktree
           ? await readPaseoWorktreeMetadata(checkout.worktreeRoot ?? normalizedCwd)
           : null;
+      const checkoutRoot = checkout.worktreeRoot ?? normalizedCwd;
+      const { untrustedSource: inheritedUntrustedSource } = await resolveCheckoutUntrustedSource(
+        checkoutRoot,
+        baseMetadata?.untrustedSource,
+      );
       const timestamp = new Date().toISOString();
       const workspace = createPersistedWorkspaceRecord({
         workspaceId: context?.workspaceId ?? generateWorkspaceId(),
         projectId: project.projectId,
         ...initialWorkspacePlacement({ source: "checkout", cwd: normalizedCwd, checkout }),
         baseBranch: baseMetadata?.baseRef ?? baseMetadata?.baseRefName ?? null,
+        worktreeManagerPluginId: baseMetadata?.worktreeManagerPluginId ?? null,
         title: title?.trim() || null,
         metadata: context?.metadata,
+        ...(inheritedUntrustedSource ? { untrustedSource: inheritedUntrustedSource } : {}),
         createdAt: timestamp,
         updatedAt: timestamp,
         ...(await resolveCreationMetadata(context)),
@@ -340,6 +341,7 @@ export function createWorkspaceProvisioningService(deps: {
         baseBranch: input.baseBranch,
         mainRepoRoot: repoRoot,
       }),
+      worktreeManagerPluginId: input.worktreeManagerPluginId ?? null,
       title: input.title,
       metadata: input.metadata,
       createdAt: timestamp,
@@ -350,43 +352,6 @@ export function createWorkspaceProvisioningService(deps: {
     await workspaceRegistry.upsert(workspace, {
       expectsInitialAgent: input.expectsInitialAgent,
     });
-    emitWorkspaceCreated(workspace);
-    return workspace;
-  }
-
-  async function createWorkspaceForChat(
-    input: CreateChatWorkspaceInput,
-  ): Promise<PersistedWorkspaceRecord> {
-    const { rootPath, cwd } = input.directory;
-    const timestamp = new Date().toISOString();
-    const project = await projectRegistry.getOrCreateActiveByRoot({
-      rootPath,
-      kind: "non_git",
-      purpose: "chat",
-      displayName: CHAT_PROJECT_DISPLAY_NAME,
-      projectKey: deriveProjectKey({
-        rootPath,
-        remoteUrl: null,
-        worktreeRoot: null,
-        mainRepoRoot: null,
-        serverId,
-      }),
-      timestamp,
-    });
-    const workspace = createPersistedWorkspaceRecord({
-      workspaceId: input.workspaceId,
-      projectId: project.projectId,
-      cwd,
-      kind: "directory",
-      purpose: "chat",
-      displayName: CHAT_WORKSPACE_DISPLAY_NAME,
-      title: input.title,
-      metadata: input.metadata,
-      createdAt: timestamp,
-      updatedAt: timestamp,
-      ...(await resolveCreationMetadata(input)),
-    });
-    await workspaceRegistry.upsert(workspace, { expectsInitialAgent: input.expectsInitialAgent });
     emitWorkspaceCreated(workspace);
     return workspace;
   }
@@ -475,6 +440,49 @@ export function createWorkspaceProvisioningService(deps: {
     ).workspaceId;
   }
 
+  async function resolveCheckoutUntrustedSource(
+    checkoutRoot: string,
+    knownMetadataUntrustedSource?: UntrustedWorkspaceSource,
+  ): Promise<{ hasEvidence: boolean; untrustedSource: UntrustedWorkspaceSource | undefined }> {
+    const metadataUntrustedSource =
+      knownMetadataUntrustedSource ??
+      (await readPaseoWorktreeMetadata(checkoutRoot).catch(() => null))?.untrustedSource;
+    if (metadataUntrustedSource) {
+      return { hasEvidence: true, untrustedSource: metadataUntrustedSource };
+    }
+    const matchesCheckout = createRealpathAwarePathMatcher(checkoutRoot);
+    const active = (await workspaceRegistry.listActive()).filter((candidate) =>
+      matchesCheckout(candidate.worktreeRoot ?? candidate.cwd),
+    );
+    if (active.length === 0) {
+      return { hasEvidence: false, untrustedSource: undefined };
+    }
+    return {
+      hasEvidence: true,
+      untrustedSource: active.find((candidate) => Boolean(candidate.untrustedSource))
+        ?.untrustedSource,
+    };
+  }
+
+  async function syncUnarchivedCheckoutUntrustedSource(
+    workspace: PersistedWorkspaceRecord,
+  ): Promise<PersistedWorkspaceRecord> {
+    const resolved = await resolveCheckoutUntrustedSource(workspace.worktreeRoot ?? workspace.cwd);
+    if (!resolved.hasEvidence) {
+      return workspace;
+    }
+    if (resolved.untrustedSource) {
+      return workspace.untrustedSource
+        ? workspace
+        : { ...workspace, untrustedSource: resolved.untrustedSource };
+    }
+    if (!workspace.untrustedSource) {
+      return workspace;
+    }
+    const { untrustedSource: _stale, ...approved } = workspace;
+    return approved;
+  }
+
   async function resolveRestoredAutoArchiveChangeRequestUrl(
     workspace: PersistedWorkspaceRecord,
   ): Promise<string | null> {
@@ -489,6 +497,46 @@ export function createWorkspaceProvisioningService(deps: {
     return snapshot.forge.pullRequest?.isMerged
       ? snapshot.forge.pullRequest.url
       : workspace.autoArchivedChangeRequestUrl;
+  }
+
+  async function commitUnarchivedWorkspaceAndAgents(input: {
+    workspace: PersistedWorkspaceRecord;
+    next: PersistedWorkspaceRecord | null;
+    archivedAt: string | null;
+  }): Promise<PersistedWorkspaceRecord> {
+    const { workspace, next, archivedAt } = input;
+    const deferPublish = Boolean(
+      archivedAt && workspaceRegistry.publishUpsert && (next || workspaceRegistry.deferBroadcast),
+    );
+    const deferToken = deferPublish ? Symbol("workspace-unarchive") : undefined;
+    if (next) {
+      // Persist the recovered workspace before unarchiving agents so a failed write leaves
+      // agents archived for retry, while deferring broadcast until agents finish unarchiving.
+      await workspaceRegistry.upsert(
+        next,
+        deferPublish ? { publish: false, deferToken } : undefined,
+      );
+    } else if (deferPublish && deferToken) {
+      // Canceled mid-teardown undo: the workspace record is still active, so keep it visible
+      // in WorkspaceDirectory reads for other clients while holding `workspace_update`
+      // broadcast until all workspace-archived agents finish unarchiving.
+      workspaceRegistry.deferBroadcast?.(workspace.workspaceId, deferToken);
+    }
+    // A canceled archive supplies a modern stamp before the record itself is archived.
+    if (archivedAt) {
+      try {
+        await deps.unarchiveWorkspaceAgents({
+          workspaceId: workspace.workspaceId,
+          archivedAt,
+          allowLegacyFallback: Boolean(workspace.archivedAt),
+        });
+      } finally {
+        if (deferPublish) {
+          await workspaceRegistry.publishUpsert?.(next ?? workspace, { deferToken });
+        }
+      }
+    }
+    return next ?? workspace;
   }
 
   async function ensureWorkspaceRecordUnarchived(
@@ -512,16 +560,24 @@ export function createWorkspaceProvisioningService(deps: {
         updatedAt: timestamp,
       });
       next = {
-        ...(placementUpdate?.workspace ?? workspace),
+        ...(await syncUnarchivedCheckoutUntrustedSource(placementUpdate?.workspace ?? workspace)),
         archivedAt: null,
         autoArchivedChangeRequestUrl,
         updatedAt: timestamp,
       };
     }
     if (project.archivedAt || workspace.archivedAt) {
-      const { kind, projectKey } = await observeProjectGitFacts(project, {
-        cwd: workspace.cwd,
-        checkout,
+      const projectCheckout =
+        checkout && areEquivalentPaths(project.rootPath, workspace.cwd)
+          ? checkout
+          : await workspaceGitService.getCheckout(project.rootPath);
+      const kind = projectCheckout.isGit ? "git" : "non_git";
+      const projectKey = deriveProjectKey({
+        rootPath: project.rootPath,
+        remoteUrl: projectCheckout.remoteUrl,
+        worktreeRoot: projectCheckout.worktreeRoot,
+        mainRepoRoot: projectCheckout.mainRepoRoot,
+        serverId,
       });
       if (project.archivedAt || project.kind !== kind || project.projectKey !== projectKey) {
         await projectRegistry.upsert({
@@ -533,16 +589,7 @@ export function createWorkspaceProvisioningService(deps: {
         });
       }
     }
-    if (next) await workspaceRegistry.upsert(next);
-    // A canceled archive supplies a modern stamp before the record itself is archived.
-    if (archivedAt) {
-      await deps.unarchiveWorkspaceAgents({
-        workspaceId: workspace.workspaceId,
-        archivedAt,
-        allowLegacyFallback: Boolean(workspace.archivedAt),
-      });
-    }
-    return next ?? workspace;
+    return commitUnarchivedWorkspaceAndAgents({ workspace, next, archivedAt });
   }
 
   async function refreshWorkspaceRecord(
@@ -563,41 +610,23 @@ export function createWorkspaceProvisioningService(deps: {
     return update.workspace;
   }
 
-  /**
-   * Git-derived project metadata, read from the workspace's checkout when it sits at the
-   * project root. A chat project keeps what it was allocated with: an enclosing repository
-   * would otherwise answer for its private root.
-   */
-  async function observeProjectGitFacts(
-    project: PersistedProjectRecord,
-    workspace?: { cwd: string; checkout: ProjectCheckoutLitePayload | null | undefined },
-  ): Promise<Pick<PersistedProjectRecord, "kind" | "projectKey">> {
-    if (project.purpose === "chat") return { kind: project.kind, projectKey: project.projectKey };
-    const projectCheckout =
-      workspace?.checkout && areEquivalentPaths(project.rootPath, workspace.cwd)
-        ? workspace.checkout
-        : await workspaceGitService.getCheckout(project.rootPath);
-    return {
-      kind: projectCheckout.isGit ? "git" : "non_git",
-      projectKey: deriveProjectKey({
-        rootPath: project.rootPath,
-        remoteUrl: projectCheckout.remoteUrl,
-        worktreeRoot: projectCheckout.worktreeRoot,
-        mainRepoRoot: projectCheckout.mainRepoRoot,
-        serverId,
-      }),
-    };
-  }
-
   async function refreshProjectKind(
     project: PersistedProjectRecord,
     workspaceCwd?: string,
     workspaceCheckout?: Awaited<ReturnType<WorkspaceGitService["getCheckout"]>>,
   ): Promise<PersistedProjectRecord> {
-    const { kind, projectKey } = await observeProjectGitFacts(
-      project,
-      workspaceCwd ? { cwd: workspaceCwd, checkout: workspaceCheckout } : undefined,
-    );
+    const projectCheckout =
+      workspaceCwd && workspaceCheckout && areEquivalentPaths(project.rootPath, workspaceCwd)
+        ? workspaceCheckout
+        : await workspaceGitService.getCheckout(project.rootPath);
+    const kind: PersistedProjectRecord["kind"] = projectCheckout.isGit ? "git" : "non_git";
+    const projectKey = deriveProjectKey({
+      rootPath: project.rootPath,
+      remoteUrl: projectCheckout.remoteUrl,
+      worktreeRoot: projectCheckout.worktreeRoot,
+      mainRepoRoot: projectCheckout.mainRepoRoot,
+      serverId,
+    });
     if (project.kind === kind && project.projectKey === projectKey) return project;
     const refreshed = {
       ...project,
@@ -615,7 +644,6 @@ export function createWorkspaceProvisioningService(deps: {
     resolveOrCreateWorkspaceIdForCreateAgent,
     createWorkspaceForDirectory,
     createWorkspaceForWorktree,
-    createWorkspaceForChat,
     findOrCreateProjectForDirectory,
     ensureWorkspaceRecordUnarchived,
   };

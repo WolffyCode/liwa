@@ -1,4 +1,6 @@
+import { execSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import path from "node:path";
 import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { expect, test } from "../support/fixtures";
@@ -12,13 +14,13 @@ import {
   createWorktreeViaDaemon,
   delayBrowserAgentCreatedStatus,
   expectComposerGithubAttachmentPill,
+  expectNewWorkspaceProjectSelected,
   expectPickerClosed,
   expectPickerOpen,
   expectPickerSelected,
   expectStartingRefPickerTriggerPr,
   fillNewWorkspaceDraft,
   openGlobalNewWorkspaceComposer,
-  openGlobalNewWorkspaceComposerInProject,
   openBranchPicker,
   openNewWorkspaceComposer,
   openProjectViaDaemon,
@@ -32,7 +34,6 @@ import {
   selectBranchInPicker,
   selectGitHubPrInPicker,
   selectPickerOptionByKeyboard,
-  selectNewWorkspaceProject,
   selectWorkspaceIsolation,
   submitNewWorkspacePrompt,
 } from "../support/helpers/new-workspace";
@@ -54,7 +55,7 @@ import {
 import { getServerId } from "../support/helpers/server-id";
 import { selectSidebarStatusGrouping } from "../support/helpers/sidebar";
 import { getE2EDaemonPort } from "../support/helpers/daemon-port";
-import { chooseAddProjectMethod, expectAddProjectPage } from "../support/helpers/add-project-flow";
+import { expectAddProjectTab } from "../support/helpers/add-project-flow";
 import { seedSavedSettingsHosts } from "../support/helpers/settings";
 import {
   expectSidebarWorkspaceSelected,
@@ -276,13 +277,13 @@ test.describe("New workspace flow", () => {
 
       const projectTrigger = page.getByTestId("new-workspace-project-picker-trigger");
       await projectTrigger.click();
-      await page.getByPlaceholder("Search workspace directories").fill("no matching project");
+      await page.getByPlaceholder("Search projects").fill("no matching project");
       await expect(page.getByTestId("new-workspace-project-picker-add-project")).toBeVisible();
       await page.keyboard.press("Escape");
 
       await page.getByTestId("host-picker-trigger").click();
       await page.getByTestId(`new-workspace-host-picker-option-${emptyServerId}`).click();
-      await expect(projectTrigger).toContainText("Workspace directory (optional)");
+      await expect(projectTrigger).toContainText("Choose project");
       await projectTrigger.click();
 
       const addProject = page.getByTestId("new-workspace-project-picker-add-project");
@@ -290,8 +291,7 @@ test.describe("New workspace flow", () => {
       await expect(addProject).toContainText(/(?:⌘|Ctrl\+)O/);
       await addProject.click();
 
-      await expectAddProjectPage(page, "method");
-      await chooseAddProjectMethod(page, "directory-search");
+      await expectAddProjectTab(page, "existing");
     } finally {
       await repo.cleanup();
     }
@@ -429,7 +429,7 @@ test.describe("New workspace flow", () => {
     }
   });
 
-  test("global new conversation starts without a directory and creates one agent tab in the chosen project", async ({
+  test("global new workspace uses the last active project and creates one agent tab", async ({
     page,
   }) => {
     const serverId = getServerId();
@@ -454,14 +454,7 @@ test.describe("New workspace flow", () => {
       });
 
       await openGlobalNewWorkspaceComposer(page);
-      await expect(page.getByTestId("new-workspace-project-picker-trigger")).toContainText(
-        "Workspace directory (optional)",
-      );
-      expect(new URL(page.url()).searchParams.has("dir")).toBe(false);
-      await selectNewWorkspaceProject(page, {
-        projectKey: openedProject.projectKey,
-        projectDisplayName: openedProject.projectDisplayName,
-      });
+      await expectNewWorkspaceProjectSelected(page, openedProject.projectDisplayName);
       await submitNewWorkspacePrompt(page);
 
       const createdWorkspace = await assertNewWorkspaceSidebarAndHeader(page, {
@@ -618,7 +611,8 @@ test.describe("New workspace flow", () => {
       await switchSidebarToStatusGrouping(page);
       await startTrackingSidebarStatusGroups(page);
 
-      await openGlobalNewWorkspaceComposerInProject(page, openedProject);
+      await openGlobalNewWorkspaceComposer(page);
+      await expectNewWorkspaceProjectSelected(page, openedProject.projectDisplayName);
       await submitNewWorkspacePrompt(page);
 
       const createdWorkspace = await assertNewWorkspaceSidebarAndHeader(page, {
@@ -670,7 +664,8 @@ test.describe("New workspace flow", () => {
       await switchSidebarToStatusGrouping(page);
       await startTrackingSidebarStatusGroups(page);
 
-      await openGlobalNewWorkspaceComposerInProject(page, openedProject);
+      await openGlobalNewWorkspaceComposer(page);
+      await expectNewWorkspaceProjectSelected(page, openedProject.projectDisplayName);
       await submitNewWorkspaceWithoutPrompt(page);
 
       const createdWorkspace = await assertNewWorkspaceSidebarAndHeader(page, {
@@ -894,6 +889,53 @@ test.describe("New workspace flow", () => {
         await tempRepo.cleanup();
       }
     });
+  });
+
+  test("existing worktree starts the first agent in the chosen worktree", async ({ page }) => {
+    const tempRepo = await createTempGitRepo("existing-worktree-");
+    // Made with git, not Paseo: the list holds every git worktree of the repository.
+    const worktreePath = path.join(tempRepo.path, "manual-worktree");
+    execSync(`git worktree add -b e2e/manual ${JSON.stringify(worktreePath)}`, {
+      cwd: tempRepo.path,
+      stdio: "ignore",
+    });
+
+    try {
+      const openedProject = await openProjectViaDaemon(client, tempRepo.path);
+      localWorkspaceIds.add(openedProject.workspaceId);
+      localProjectIds.add(openedProject.projectId);
+
+      await gotoAppShell(page);
+      await waitForSidebarHydration(page);
+      await openNewWorkspaceComposer(page, {
+        projectKey: openedProject.projectKey,
+        projectDisplayName: openedProject.projectDisplayName,
+      });
+      await selectWorkspaceIsolation(page, "existing");
+      await expect(page.getByTestId("new-workspace-worktree-picker-trigger")).toContainText(
+        "e2e/manual",
+      );
+      await submitNewWorkspacePrompt(page);
+
+      const createdWorkspace = await assertNewWorkspaceSidebarAndHeader(page, {
+        serverId: getServerId(),
+        client,
+        previousWorkspaceId: openedProject.workspaceId,
+        projectDisplayName: openedProject.projectDisplayName,
+      });
+      localWorkspaceIds.add(createdWorkspace.workspaceId);
+      expect(await realpath(createdWorkspace.workspaceDirectory)).toBe(
+        await realpath(worktreePath),
+      );
+
+      const agentTabs = page
+        .getByTestId(`workspace-deck-entry-${getServerId()}:${createdWorkspace.workspaceId}`)
+        .filter({ visible: true })
+        .locator('[data-testid^="workspace-tab-agent_"]');
+      await expect(agentTabs).toHaveCount(1, { timeout: 30_000 });
+    } finally {
+      await tempRepo.cleanup();
+    }
   });
 
   test("branch picker opens via keyboard and selects the filtered option on Enter", async ({

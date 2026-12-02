@@ -4,6 +4,7 @@ import type {
   WorkspaceStructureProject,
 } from "@/projects/workspace-structure";
 import { createProjectViewKey } from "@/projects/workspace-structure";
+import { compareNames, compareText } from "@/utils/collation";
 
 export type HostProjectListItem = WorkspaceStructureProject;
 
@@ -53,8 +54,7 @@ export function hostProjectFromWorkspace(input: {
   serverId: string;
   workspace: WorkspaceDescriptor | null;
 }): HostProjectListItem | null {
-  // A chat's backing project is private; it never seeds a project choice.
-  if (!input.workspace || input.workspace.purpose === "chat") {
+  if (!input.workspace) {
     return null;
   }
   const projectId = input.workspace.projectId.trim() || undefined;
@@ -153,14 +153,9 @@ function compareHostProjectsForServer(
   serverId: string,
 ): number {
   return (
-    left.projectName.localeCompare(right.projectName, undefined, {
-      numeric: true,
-      sensitivity: "base",
-    }) ||
-    (getHostProjectId(left, serverId) ?? "").localeCompare(
-      getHostProjectId(right, serverId) ?? "",
-    ) ||
-    left.viewKey.localeCompare(right.viewKey)
+    compareNames(left.projectName, right.projectName) ||
+    compareText(getHostProjectId(left, serverId) ?? "", getHostProjectId(right, serverId) ?? "") ||
+    compareText(left.viewKey, right.viewKey)
   );
 }
 
@@ -208,29 +203,36 @@ export function resolveHostProjectCandidate(input: {
   return resolveExactHostProjectCandidate(input) ?? resolveEquivalentHostProjectCandidate(input);
 }
 
-/**
- * The directory a New conversation starts with: the routed project when the entry came from
- * inside one, otherwise none, which creates an independent chat.
- */
 export function resolveInitialWorkspaceProject(input: {
   routeProject: HostProjectListItem | null;
+  lastActiveProject: HostProjectListItem | null;
   projects: readonly HostProjectListItem[];
   serverId: string;
   allowAllProjects: boolean;
 }): HostProjectListItem | null {
-  if (!input.routeProject) return null;
-  const hydratedProject =
-    resolveHostProjectCandidate({
-      candidate: input.routeProject,
-      projects: input.projects,
-      serverId: input.serverId,
-    }) ?? input.routeProject;
-  const canCreate = canCreateWorkspaceForHostProject({
-    project: hydratedProject,
-    serverId: input.serverId,
-    allowAllProjects: input.allowAllProjects,
-  });
-  return canCreate ? hydratedProject : null;
+  const candidates = [input.routeProject, input.lastActiveProject];
+  for (const candidate of candidates) {
+    if (!candidate) {
+      continue;
+    }
+    const hydratedProject =
+      resolveHostProjectCandidate({
+        candidate,
+        projects: input.projects,
+        serverId: input.serverId,
+      }) ?? candidate;
+    if (
+      canCreateWorkspaceForHostProject({
+        project: hydratedProject,
+        serverId: input.serverId,
+        allowAllProjects: input.allowAllProjects,
+      })
+    ) {
+      return hydratedProject;
+    }
+  }
+
+  return input.projects[0] ?? null;
 }
 
 export function resolveInitialWorktreeProject(input: {

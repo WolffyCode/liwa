@@ -158,24 +158,24 @@ test("searches keyboard shortcuts from the sidebar help menu", async ({ page }) 
   const search = page.getByPlaceholder("Search shortcuts");
 
   await search.fill("command+n");
-  await expect(dialog.getByText("New conversation", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("New workspace", { exact: true })).toBeVisible();
 
   await search.fill("interrupt");
 
   await expect(dialog.getByText("Interrupt agent", { exact: true })).toBeVisible();
-  await expect(dialog.getByText("New conversation", { exact: true })).toHaveCount(0);
+  await expect(dialog.getByText("New workspace", { exact: true })).toHaveCount(0);
 
   await search.fill("no matching shortcut");
   await expect(dialog.getByText("No results found", { exact: true })).toBeVisible();
 
   await search.fill("");
-  await expect(dialog.getByText("New conversation", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("New workspace", { exact: true })).toBeVisible();
 });
 
 test("keeps diagnostics available from Settings after globalizing the sheet", async ({ page }) => {
   await gotoAppShell(page);
   await openSettings(page);
-  await openSettingsSection(page, "diagnostics");
+  await openSettingsSection(page, "about");
 
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expectDiagnosticReport(page);

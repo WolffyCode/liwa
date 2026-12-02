@@ -13,11 +13,9 @@ export async function runLsCommand(
 
   try {
     const payload = await client.listProjects();
-    // The project that backs independent chats is daemon-private, not one the user added.
-    const userProjects = payload.projects.filter((project) => project.purpose !== "chat");
     return {
       type: "list",
-      data: userProjects.map(toProjectRow),
+      data: payload.projects.map(toProjectRow),
       schema: projectSchema,
     };
   } finally {

@@ -9,7 +9,6 @@ import {
   buildSidebarWorkspacePlacementModel,
   buildSidebarProjectsFromStructure,
   computeSidebarOrderUpdates,
-  createSidebarChatPlacement,
   createSidebarWorkspacePlacementSelector,
   createSidebarWorkspaceEntry,
   deriveProjectStatusBucket,
@@ -53,60 +52,6 @@ function workspaceWithForge(forge: string | undefined, prUrl: string): Workspace
     },
   };
 }
-
-describe("independent chat rows", () => {
-  it("carry no Git metadata even when an enclosing repository reports it", () => {
-    const entry = createSidebarWorkspaceEntry({
-      serverId: "srv",
-      workspace: {
-        ...workspaceWithForge(undefined, "https://github.com/acme/repo/pull/42"),
-        purpose: "chat",
-        workspaceKind: "directory",
-        diffStat: { additions: 120, deletions: 12 },
-        gitRuntime: {
-          currentBranch: "main",
-          remoteUrl: "git@github.com:acme/repo.git",
-          isPaseoOwnedWorktree: false,
-          isDirty: true,
-          aheadBehind: null,
-          aheadOfOrigin: 3,
-          behindOfOrigin: 0,
-        },
-      },
-    });
-    expect(entry).toMatchObject({
-      purpose: "chat",
-      currentBranch: null,
-      diffStat: null,
-      prHint: null,
-      archiveHasUncommittedChanges: null,
-      archiveUnpushedCommitCount: null,
-    });
-  });
-
-  it("are placed by their own identity, keyed to a private project row nobody renders", () => {
-    expect(
-      createSidebarChatPlacement({
-        workspaceKey: "srv:wks_chat",
-        serverId: "srv",
-        workspaceId: "wks_chat",
-        projectId: "prj_chats",
-        projectName: "Chats",
-        name: "Trip ideas",
-      }),
-    ).toEqual({
-      workspaceKey: "srv:wks_chat",
-      serverId: "srv",
-      workspaceId: "wks_chat",
-      projectViewKey: JSON.stringify(["srv", "prj_chats"]),
-      projectName: "Chats",
-      projectKind: "non_git",
-      workspaceKind: "directory",
-      purpose: "chat",
-      name: "Trip ideas",
-    });
-  });
-});
 
 describe("createSidebarWorkspaceEntry forge threading", () => {
   it("threads a gitlab summary forge onto the prHint", () => {
@@ -560,6 +505,51 @@ describe("shared sidebar workspace model", () => {
 
     expect(nextEntries.get("srv:one")).toBe(previousEntries.get("srv:one"));
     expect(nextEntries.get("srv:two")).not.toBe(previousEntries.get("srv:two"));
+  });
+
+  it("keeps the collection when a running agent's update leaves its workspace running", () => {
+    const model = buildSidebarWorkspacePlacementModel({
+      projects: [project({ projectKey: "project", workspaceKeys: ["srv:ws"] })],
+    });
+    const workspaces = new Map([
+      [
+        "ws",
+        workspace({ id: "ws", name: "ws", projectId: "project", projectDisplayName: "project" }),
+      ],
+    ]);
+    const first = agent({ id: "first", workspaceId: "ws", status: "running" });
+    const second = agent({
+      id: "second",
+      workspaceId: "ws",
+      status: "running",
+      updatedAt: new Date(2_000),
+    });
+    const activity = buildWorkspaceAgentActivityIndex(
+      new Map([
+        [first.id, first],
+        [second.id, second],
+      ]),
+    );
+    const previousEntries = buildSidebarWorkspaceEntries({
+      placements: model.workspaces,
+      sessions: [{ serverId: "srv", workspaces, workspaceAgentActivity: activity }],
+    });
+
+    // A usage update moves the first agent's updatedAt past the second's.
+    const nextActivity = buildWorkspaceAgentActivityIndex(
+      new Map([
+        [first.id, { ...first, updatedAt: new Date(3_000) }],
+        [second.id, second],
+      ]),
+      activity,
+    );
+    const nextEntries = buildSidebarWorkspaceEntries({
+      placements: model.workspaces,
+      sessions: [{ serverId: "srv", workspaces, workspaceAgentActivity: nextActivity }],
+      previousEntries,
+    });
+
+    expect(nextEntries).toBe(previousEntries);
   });
 
   it("keeps a structurally disambiguated project key in status entries", () => {

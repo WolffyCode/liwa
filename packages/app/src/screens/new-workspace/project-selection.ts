@@ -5,9 +5,8 @@ import {
   type HostProjectListItem,
 } from "@/projects/host-projects";
 
-// Only an entry inside a project supplies one. A global entry starts without a directory, so a
-// remembered or first-listed project never becomes the default.
-export type InitialProjectSelectionSource = "route" | null;
+export type ProjectSelectionSource = "initial" | "manual";
+export type InitialProjectSelectionSource = "route" | "lastActive" | "fallback" | null;
 
 interface InitialProjectSelection {
   contextKey: string;
@@ -22,17 +21,7 @@ interface ManualProjectSelection {
   source: "manual";
 }
 
-/** The user cleared the directory: the next creation is an independent chat. */
-interface NoProjectSelection {
-  contextKey: string;
-  project: null;
-  source: "none";
-}
-
-export type ProjectSelection =
-  | InitialProjectSelection
-  | ManualProjectSelection
-  | NoProjectSelection;
+export type ProjectSelection = InitialProjectSelection | ManualProjectSelection;
 
 export interface ProjectSelectionContext {
   contextKey: string;
@@ -42,6 +31,7 @@ export interface ProjectSelectionContext {
   initialProjectSource: InitialProjectSelectionSource;
   projects: HostProjectListItem[];
   routeProject: HostProjectListItem | null;
+  lastActiveProject: HostProjectListItem | null;
   shouldPreserveMissingProject: (project: HostProjectListItem) => boolean;
 }
 
@@ -74,6 +64,7 @@ export function createProjectSelection({
 export function resolveInitialProjectSelectionSource(input: {
   initialProject: HostProjectListItem | null;
   routeProject: HostProjectListItem | null;
+  lastActiveProject: HostProjectListItem | null;
 }): InitialProjectSelectionSource {
   if (!input.initialProject) {
     return null;
@@ -91,18 +82,29 @@ export function resolveInitialProjectSelectionSource(input: {
   ) {
     return "route";
   }
-  return null;
+  if (
+    input.lastActiveProject?.viewKey === input.initialProject.viewKey ||
+    (input.lastActiveProject?.projectKey !== null &&
+      input.lastActiveProject?.projectKey !== undefined &&
+      input.lastActiveProject.projectKey === input.initialProject.projectKey)
+  ) {
+    return "lastActive";
+  }
+  return "fallback";
 }
 
 function resolveSelectedProjectFromInitialInputs(
   project: HostProjectListItem,
   context: ProjectSelectionContext,
 ): HostProjectListItem | null {
-  return context.routeProject?.viewKey === project.viewKey ? context.routeProject : null;
+  return (
+    (context.routeProject?.viewKey === project.viewKey ? context.routeProject : null) ??
+    (context.lastActiveProject?.viewKey === project.viewKey ? context.lastActiveProject : null)
+  );
 }
 
 function refreshSelectionProject(
-  selection: InitialProjectSelection | ManualProjectSelection,
+  selection: ProjectSelection,
   project: HostProjectListItem,
 ): ProjectSelection {
   if (selection.project === project) {
@@ -146,7 +148,7 @@ function shouldResetHydratedInitialSelection(
   if (
     selection.source !== "initial" ||
     !context.initialProject ||
-    context.initialProjectSource !== "route"
+    (context.initialProjectSource !== "route" && context.initialProjectSource !== "lastActive")
   ) {
     return false;
   }
@@ -203,10 +205,6 @@ export function reconcileProjectSelection(
   context: ProjectSelectionContext,
 ): ProjectSelection {
   const initialSelection = createProjectSelection(context);
-  // Clearing the directory is a manual choice: it survives hydration and host changes.
-  if (current.source === "none") {
-    return current.contextKey === context.manualContextKey ? current : initialSelection;
-  }
   const currentContextKey =
     current.source === "manual" ? context.manualContextKey : context.contextKey;
   if (current.contextKey !== currentContextKey) {
@@ -218,10 +216,7 @@ export function reconcileProjectSelection(
   }
 
   if (!current.project) {
-    // A global entry starts and stays without a directory. Returning the same selection keeps the
-    // picker's reconcile effect from re-rendering whenever the project list is rebuilt.
-    const isStillWithoutDirectory = context.initialProject === null;
-    return isStillWithoutDirectory ? current : initialSelection;
+    return initialSelection;
   }
 
   if (current.source === "manual") {

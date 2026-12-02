@@ -1,7 +1,10 @@
 import { expect, test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { getE2EDaemonPort } from "../support/helpers/daemon-port";
-import { openGlobalNewWorkspaceComposer } from "../support/helpers/new-workspace";
+import {
+  expectNewWorkspaceProjectSelected,
+  openGlobalNewWorkspaceComposer,
+} from "../support/helpers/new-workspace";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
 import { seedSavedSettingsHosts } from "../support/helpers/settings";
@@ -18,9 +21,10 @@ const OFFLINE_SERVER_IDS = [
   "srv_e2e_preselect_offline_3",
 ];
 
-// Global New conversation keeps the host decision of the form context but never carries a
-// directory: leaving it empty creates an independent chat. A plain /new must not let a stale
-// remembered offline host steal the initial host when there is exactly one online saved host.
+// New Workspace preselection is a form-context decision, not startup routing.
+// Entry points from a workspace should carry the current project context, and a
+// plain /new must not let a stale remembered offline host steal the initial host
+// when there is exactly one online saved host.
 
 async function pressNewWorkspaceShortcut(page: import("@playwright/test").Page): Promise<void> {
   const modifier = process.platform === "darwin" ? "Meta" : "Control";
@@ -28,17 +32,30 @@ async function pressNewWorkspaceShortcut(page: import("@playwright/test").Page):
   await expect(page).toHaveURL(/\/new(?:\?.*)?$/, { timeout: 30_000 });
 }
 
-async function expectNoDirectoryWithin(
+async function expectProjectPreselectedWithin(
   page: import("@playwright/test").Page,
-  timeout = 30_000,
+  projectDisplayName: string,
+  timeout: number,
 ): Promise<void> {
-  await expect(page.getByRole("button", { name: "Workspace directory" })).toContainText(
-    "Workspace directory (optional)",
-    { timeout },
-  );
-  const url = new URL(page.url());
-  expect(url.searchParams.has("dir")).toBe(false);
-  expect(url.searchParams.has("projectId")).toBe(false);
+  const projectPicker = page.getByRole("button", { name: "Workspace project" });
+  await expect(projectPicker).toContainText(projectDisplayName, { timeout });
+}
+
+async function expectAnyProjectPreselectedWithin(
+  page: import("@playwright/test").Page,
+  timeout: number,
+): Promise<void> {
+  const projectPicker = page.getByRole("button", { name: "Workspace project" });
+  await expect(projectPicker).toBeVisible({ timeout });
+  await expect
+    .poll(
+      async () => {
+        const label = ((await projectPicker.textContent()) ?? "").trim();
+        return label || "Choose project";
+      },
+      { timeout },
+    )
+    .not.toBe("Choose project");
 }
 
 async function openColdRestoredWorkspaceWithOfflineHostFirst(
@@ -139,7 +156,7 @@ async function seedOfflineHostsWithStaleSelection(
   );
 }
 
-test.describe("New conversation keeps its host without selecting a directory", () => {
+test.describe("New workspace preselects the open workspace's project", () => {
   test.describe.configure({ timeout: 240_000 });
 
   let projectA: SeededWorkspace;
@@ -155,7 +172,7 @@ test.describe("New conversation keeps its host without selecting a directory", (
     await projectB?.cleanup();
   });
 
-  test("Cmd+N opens a conversation with no directory from either project", async ({ page }) => {
+  test("Cmd+N preselects the project you are looking at", async ({ page }) => {
     await gotoAppShell(page);
     await waitForSidebarHydration(page);
 
@@ -165,7 +182,7 @@ test.describe("New conversation keeps its host without selecting a directory", (
       workspaceId: projectB.workspaceId,
     });
     await pressNewWorkspaceShortcut(page);
-    await expectNoDirectoryWithin(page);
+    await expectNewWorkspaceProjectSelected(page, projectB.projectDisplayName);
 
     await switchWorkspaceViaSidebar({
       page,
@@ -173,10 +190,10 @@ test.describe("New conversation keeps its host without selecting a directory", (
       workspaceId: projectA.workspaceId,
     });
     await pressNewWorkspaceShortcut(page);
-    await expectNoDirectoryWithin(page);
+    await expectNewWorkspaceProjectSelected(page, projectA.projectDisplayName);
   });
 
-  test("New conversation opens with no directory from either project", async ({ page }) => {
+  test("New workspace button preselects the project you are looking at", async ({ page }) => {
     await gotoAppShell(page);
     await waitForSidebarHydration(page);
 
@@ -186,7 +203,7 @@ test.describe("New conversation keeps its host without selecting a directory", (
       workspaceId: projectB.workspaceId,
     });
     await openGlobalNewWorkspaceComposer(page);
-    await expectNoDirectoryWithin(page);
+    await expectNewWorkspaceProjectSelected(page, projectB.projectDisplayName);
 
     await switchWorkspaceViaSidebar({
       page,
@@ -194,10 +211,12 @@ test.describe("New conversation keeps its host without selecting a directory", (
       workspaceId: projectA.workspaceId,
     });
     await openGlobalNewWorkspaceComposer(page);
-    await expectNoDirectoryWithin(page);
+    await expectNewWorkspaceProjectSelected(page, projectA.projectDisplayName);
   });
 
-  test("Cmd+N keeps the connected host and leaves the directory empty", async ({ page }) => {
+  test("Cmd+N preselects the connected host project when an offline saved host is first", async ({
+    page,
+  }) => {
     await openColdRestoredWorkspaceWithOfflineHostFirst(page, projectB);
 
     await pressNewWorkspaceShortcut(page);
@@ -205,10 +224,10 @@ test.describe("New conversation keeps its host without selecting a directory", (
     await expect(page.getByTestId("host-picker-trigger")).toContainText("Connected host", {
       timeout: 8_000,
     });
-    await expectNoDirectoryWithin(page, 8_000);
+    await expectProjectPreselectedWithin(page, projectB.projectDisplayName, 8_000);
   });
 
-  test("New conversation keeps the connected host and leaves the directory empty", async ({
+  test("New workspace button preselects the connected host project when an offline saved host is first", async ({
     page,
   }) => {
     await openColdRestoredWorkspaceWithOfflineHostFirst(page, projectB);
@@ -218,7 +237,7 @@ test.describe("New conversation keeps its host without selecting a directory", (
     await expect(page.getByTestId("host-picker-trigger")).toContainText("Connected host", {
       timeout: 8_000,
     });
-    await expectNoDirectoryWithin(page, 8_000);
+    await expectProjectPreselectedWithin(page, projectB.projectDisplayName, 8_000);
   });
 
   test("plain /new ignores stale remembered offline hosts when only one saved host is connected", async ({
@@ -229,7 +248,7 @@ test.describe("New conversation keeps its host without selecting a directory", (
     await expect(page.getByTestId("host-picker-trigger")).toContainText("Connected host", {
       timeout: 8_000,
     });
-    await expectNoDirectoryWithin(page, 8_000);
+    await expectAnyProjectPreselectedWithin(page, 8_000);
   });
 
   test("stale remembered offline host heals after visiting the connected workspace", async ({
@@ -249,6 +268,6 @@ test.describe("New conversation keeps its host without selecting a directory", (
     await expect(page.getByTestId("host-picker-trigger")).toContainText("Connected host", {
       timeout: 8_000,
     });
-    await expectNoDirectoryWithin(page, 8_000);
+    await expectProjectPreselectedWithin(page, projectB.projectDisplayName, 8_000);
   });
 });

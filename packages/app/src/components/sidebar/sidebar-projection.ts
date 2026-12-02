@@ -8,7 +8,6 @@ import {
 import type {
   SidebarProjectEntry,
   SidebarWorkspaceEntry,
-  SidebarWorkspacePlacement,
 } from "@/hooks/use-sidebar-workspaces-list";
 import type { SidebarGroupMode } from "@/stores/sidebar-view-store";
 import {
@@ -39,15 +38,12 @@ export interface SidebarProjection {
 
 export interface SidebarProjectionInput {
   projects: SidebarProjectEntry[];
-  independentChats: SidebarWorkspacePlacement[];
   pinnedKeys: PinnedSidebarKeys;
   pinnedWorkspaceOrder: string[];
   workspaceEntriesByKey: ReadonlyMap<string, SidebarWorkspaceEntry>;
   projectNamesByViewKey: Map<string, string>;
   groupMode: SidebarGroupMode;
   pinnedCollapsed: boolean;
-  projectsCollapsed: boolean;
-  chatsCollapsed: boolean;
   collapsedProjectKeys: ReadonlySet<string>;
   collapsedWorkspaceGroupKeys: ReadonlySet<string>;
   t: TFunction;
@@ -56,14 +52,12 @@ export interface SidebarProjectionInput {
 export function buildSidebarProjection(input: SidebarProjectionInput): SidebarProjection {
   const pinnedGroups = splitPinnedSidebarGroups({
     projects: input.projects,
-    independentChats: input.independentChats,
     keys: input.pinnedKeys,
     pinnedWorkspaceOrder: input.pinnedWorkspaceOrder,
   });
   const pinnedWorkspaceKeys = new Set(input.pinnedKeys.pinnedWorkspaceKeys);
-  // Grouping modes regroup project work; independent chats keep their own section in every mode.
   const unpinnedWorkspaces = Array.from(input.workspaceEntriesByKey.values()).filter(
-    (workspace) => workspace.purpose !== "chat" && !pinnedWorkspaceKeys.has(workspace.workspaceKey),
+    (workspace) => !pinnedWorkspaceKeys.has(workspace.workspaceKey),
   );
   // One switch decides both what the list groups by and what the keyboard shortcuts walk, so the
   // two cannot disagree and a new grouping mode is a compile error here rather than a silent
@@ -78,18 +72,17 @@ export function buildSidebarProjection(input: SidebarProjectionInput): SidebarPr
     sections.push(
       ...pinnedGroups.unpinnedProjects.map((project) => ({
         workspaces: project.workspaces,
-        collapsed: input.projectsCollapsed || input.collapsedProjectKeys.has(project.viewKey),
+        collapsed: input.collapsedProjectKeys.has(project.viewKey),
       })),
     );
   } else {
     sections.push(
       ...workspaceGroups.map((group) => ({
         workspaces: group.rows,
-        collapsed: input.projectsCollapsed || input.collapsedWorkspaceGroupKeys.has(group.key),
+        collapsed: input.collapsedWorkspaceGroupKeys.has(group.key),
       })),
     );
   }
-  sections.push({ workspaces: pinnedGroups.independentChats, collapsed: input.chatsCollapsed });
 
   return {
     pinnedGroups,

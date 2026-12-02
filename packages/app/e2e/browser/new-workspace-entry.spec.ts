@@ -1,6 +1,7 @@
 import { expect, test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import {
+  chooseProjectWithKeyboard,
   connectNewWorkspaceDaemonClient,
   expectNewWorkspaceControlsEnabled,
   expectNewWorkspaceProjectSelected,
@@ -25,8 +26,8 @@ import {
 } from "../support/helpers/workspace-ui";
 
 // Model B entry points into the New Workspace screen. The surviving entries are
-// the global button (universal, no directory) and each project's per-row New workspace
-// icon (preselects that project) — shown for git projects and for non-git projects on
+// the global button (universal) and each project's per-row New workspace icon
+// (preselects that project) — shown for git projects and for non-git projects on
 // a multiplicity-capable host. These specs prove the global entry opens the
 // screen, the project icon preselects the right project across the reused 'new'
 // screen, and non-git projects never offer the worktree Isolation control.
@@ -87,7 +88,7 @@ test.describe("New workspace entry points", () => {
       });
       await expect(page.getByTestId("host-picker-trigger")).toBeVisible({ timeout: 30_000 });
       await expectNewWorkspaceTriggerLabelsAligned(page, {
-        projectLabel: "Workspace directory (optional)",
+        projectLabel: seeded.projectDisplayName,
         hostLabel: "localhost",
       });
     } finally {
@@ -176,6 +177,33 @@ test.describe("New workspace entry points", () => {
     }
   });
 
+  test("choosing a project returns focus to the composer, even when the picker was opened by clicking it", async ({
+    page,
+  }) => {
+    const projectA: SeededWorkspace = await seedWorkspace({ repoPrefix: "entry-focus-a-" });
+    const projectB: SeededWorkspace = await seedWorkspace({ repoPrefix: "entry-focus-b-" });
+
+    try {
+      await gotoAppShell(page);
+      await waitForSidebarHydration(page);
+      await openGlobalNewWorkspaceComposer(page);
+      const composer = page.getByRole("textbox", { name: "Message agent..." });
+
+      await page.getByTestId("new-workspace-project-picker-trigger").click();
+      await chooseProjectWithKeyboard(page, projectB.projectDisplayName);
+      await expectNewWorkspaceProjectSelected(page, projectB.projectDisplayName);
+      await expect(composer).toBeFocused();
+
+      await page.keyboard.press("Control+N");
+      await chooseProjectWithKeyboard(page, projectA.projectDisplayName);
+      await expectNewWorkspaceProjectSelected(page, projectA.projectDisplayName);
+      await expect(composer).toBeFocused();
+    } finally {
+      await projectA.cleanup();
+      await projectB.cleanup();
+    }
+  });
+
   test("keeps the in-progress form when the remembered workspace is archived elsewhere", async ({
     page,
   }) => {
@@ -205,8 +233,7 @@ test.describe("New workspace entry points", () => {
       await expect(page).toHaveURL(/\/workspace\//, { timeout: 30_000 });
 
       await page.goto(`/new?serverId=${encodeURIComponent(serverId)}`);
-      // The last active workspace does not seed the directory of a plain New conversation.
-      await expectNewWorkspaceProjectSelected(page, "Workspace directory (optional)");
+      await expectNewWorkspaceProjectSelected(page, rememberedProject.projectDisplayName);
 
       const composer = page.getByRole("textbox", { name: "Message agent..." });
       await expect(composer).toBeEditable({ timeout: 30_000 });
@@ -218,7 +245,7 @@ test.describe("New workspace entry points", () => {
 
       await expect(page).toHaveURL(/\/new(?:\?.*)?$/, { timeout: 30_000 });
       await expect(composer).toHaveValue(draftText);
-      await expectNewWorkspaceProjectSelected(page, "Workspace directory (optional)");
+      await expectNewWorkspaceProjectSelected(page, rememberedProject.projectDisplayName);
     } finally {
       await otherProject.cleanup();
       await rememberedProject.cleanup();

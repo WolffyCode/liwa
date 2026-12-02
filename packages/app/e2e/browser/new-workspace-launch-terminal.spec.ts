@@ -2,6 +2,7 @@ import { expect, test, type Page } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 import {
+  chooseProjectWithKeyboard,
   expectNewWorkspaceDraft,
   fillNewWorkspaceDraft,
   openNewWorkspaceComposer,
@@ -109,6 +110,27 @@ test.describe("New workspace: launching a terminal", () => {
     });
   });
 
+  test("with a profile that takes no prompt, choosing a project keeps focus on the Project field", async ({
+    page,
+  }) => {
+    await gotoAppShell(page);
+    await waitForSidebarHydration(page);
+    await openNewWorkspaceComposer(page, {
+      projectKey: workspace.projectKey,
+      projectDisplayName: workspace.projectDisplayName,
+    });
+    await selectLaunchOption(page, BARE_PROFILE.id);
+    await expect(terminalPromptInput(page)).toHaveCount(0);
+
+    // The read-only command preview has nothing to type into, so the picker
+    // hands focus back to the field that opened it.
+    const projectTrigger = page.getByTestId("new-workspace-project-picker-trigger");
+    await projectTrigger.focus();
+    await page.keyboard.press("Enter");
+    await chooseProjectWithKeyboard(page, workspace.projectDisplayName);
+    await expect(projectTrigger).toBeFocused();
+  });
+
   test("switching terminal profiles restores the prompt and its fullscreen affordance", async ({
     page,
   }) => {
@@ -175,7 +197,7 @@ async function expectNewWorkspaceFullscreen(page: Page, submitLabel: string): Pr
   await expect(frame.getByRole("button")).toHaveCount(2);
   await expect(frame.getByRole("button", { name: submitLabel })).toBeVisible();
   await expectNewWorkspaceHeaderHidden(page);
-  const picker = (await page.getByRole("button", { name: "Workspace directory" }).boundingBox())!;
+  const picker = (await page.getByRole("button", { name: "Workspace project" }).boundingBox())!;
   await expect
     .poll(() =>
       frame.evaluate(
@@ -220,7 +242,7 @@ test.describe("New workspace: fullscreen composer across the compact breakpoint"
       projectKey: workspace.projectKey,
       projectDisplayName: workspace.projectDisplayName,
     });
-    const projectPicker = page.getByRole("button", { name: "Workspace directory" });
+    const projectPicker = page.getByRole("button", { name: "Workspace project" });
 
     await test.step("chat: fullscreen covers the centered form and exits back into it", async () => {
       await resizeComposerViewport(page, "portrait");

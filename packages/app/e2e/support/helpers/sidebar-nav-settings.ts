@@ -32,7 +32,7 @@ function settingsRow(page: Page, key: SidebarNavKey): Locator {
 
 function itemLabel(key: SidebarNavKey): string {
   return {
-    "new-workspace": "New conversation",
+    "new-workspace": "New workspace",
     history: "History",
     search: "Search",
     schedules: "Schedules",

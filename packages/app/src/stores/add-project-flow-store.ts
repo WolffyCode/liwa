@@ -1,36 +1,33 @@
 import { create } from "zustand";
-import type { WorkspaceProjectDescriptorPayload } from "@getpaseo/protocol/messages";
 
-export interface AddedProjectSelection {
-  serverId: string;
-  project: WorkspaceProjectDescriptorPayload;
-}
-
-export interface AddProjectFlowOptions {
-  preferredHostId?: string;
-  /**
-   * Receives the added project instead of opening a New conversation for it, so a caller that
-   * is already composing one keeps its draft.
-   */
-  onProjectSelected?: (selection: AddedProjectSelection) => void;
-}
-
-export interface AddProjectFlowRequest extends AddProjectFlowOptions {
+export interface AddProjectFlowRequest {
   id: number;
+  preferredHostId?: string;
 }
 
 interface AddProjectFlowStoreState {
   request: AddProjectFlowRequest | null;
-  open: (options?: AddProjectFlowOptions) => void;
+  /** The parent directory last used to clone or create a project, per host, for this session. */
+  lastLocationByHost: Record<string, string>;
+  open: (preferredHostId?: string) => void;
   close: () => void;
+  rememberLocation: (hostId: string, location: string) => void;
 }
 
 let nextRequestId = 1;
 
 export const useAddProjectFlowStore = create<AddProjectFlowStoreState>((set) => ({
   request: null,
-  open: (options = {}) => {
-    set({ request: { id: nextRequestId++, ...options } });
+  lastLocationByHost: {},
+  open: (preferredHostId) => {
+    set({
+      request: {
+        id: nextRequestId++,
+        ...(preferredHostId ? { preferredHostId } : {}),
+      },
+    });
   },
   close: () => set({ request: null }),
+  rememberLocation: (hostId, location) =>
+    set((state) => ({ lastLocationByHost: { ...state.lastLocationByHost, [hostId]: location } })),
 }));

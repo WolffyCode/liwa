@@ -1,7 +1,6 @@
 import { PressHighlight as Pressable } from "@/components/ui/press-highlight";
-import type { ComponentProps, ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react-native";
-import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { DensityIcon } from "@/components/ui/density-icon";
@@ -43,26 +42,6 @@ export function SidebarSectionHeader({
   );
 }
 
-/** An icon action at a section header's trailing edge, such as starting a new conversation. */
-export function SidebarSectionAction({
-  icon,
-  label,
-  onPress,
-  testID,
-}: {
-  icon: ComponentProps<typeof DensityIcon>["icon"];
-  label: string;
-  onPress: () => void;
-  testID: string;
-}) {
-  const isCompact = useIsCompactFormFactor();
-  return (
-    <ToolbarButton label={label} compact={isCompact} onPress={onPress} testID={testID}>
-      <DensityIcon icon={icon} size="sm" color="foregroundMuted" />
-    </ToolbarButton>
-  );
-}
-
 function CollapsibleTitle({
   title,
   collapsed,
@@ -75,12 +54,12 @@ function CollapsibleTitle({
   testID?: string;
 }) {
   const isCompact = useIsCompactFormFactor();
+  const accessibilityState = useMemo(() => ({ expanded: !collapsed }), [collapsed]);
 
   return (
-    // aria-expanded reaches both platforms; react-native-web drops accessibilityState.
     <Pressable
       accessibilityRole="button"
-      aria-expanded={!collapsed}
+      accessibilityState={accessibilityState}
       onPress={onToggle}
       style={styles.toggle}
       testID={testID}

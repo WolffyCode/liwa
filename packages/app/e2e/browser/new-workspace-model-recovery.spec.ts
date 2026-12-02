@@ -8,7 +8,7 @@ import {
 } from "../support/helpers/agent-profiles";
 import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
 import { gotoWorkspace } from "../support/helpers/launcher";
-import { openGlobalNewWorkspaceComposerInProject } from "../support/helpers/new-workspace";
+import { openGlobalNewWorkspaceComposer } from "../support/helpers/new-workspace";
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 import { expectRememberedModel, expectSavedSelection } from "../support/helpers/model-memory";
@@ -34,7 +34,6 @@ async function rememberModel(page: Page) {
 
 async function expectRecoveredModelInPicker(page: Page) {
   await openModelPicker(page);
-  await page.getByRole("dialog").getByRole("button", { name: "Back", exact: true }).click();
   await drillIntoProvider(page, PROVIDER);
   await expect(
     page.getByTestId("combobox-desktop-container").getByText(LABEL, { exact: true }),
@@ -79,13 +78,13 @@ test("restores the remembered model when a provider recovers after New workspace
     await rememberModel(page);
     await gotoWorkspace(page, workspace.workspaceId);
     await waitForSidebarHydration(page);
-    await openGlobalNewWorkspaceComposerInProject(page, workspace);
+    await openGlobalNewWorkspaceComposer(page);
     await expectRememberedModel(page, LABEL);
 
     await gotoWorkspace(page, workspace.workspaceId);
     await waitForSidebarHydration(page);
     await setProviderAvailability(client, workspace.repoPath, false);
-    await openGlobalNewWorkspaceComposerInProject(page, workspace);
+    await openGlobalNewWorkspaceComposer(page);
     await expect(
       page.getByTestId("combined-model-selector").filter({ visible: true }),
     ).not.toContainText("Loading...");

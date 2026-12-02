@@ -1,8 +1,5 @@
-import {
-  useAddProjectFlowStore,
-  type AddProjectFlowOptions,
-} from "@/stores/add-project-flow-store";
+import { useAddProjectFlowStore } from "@/stores/add-project-flow-store";
 
-export function useOpenAddProject(): (options?: AddProjectFlowOptions) => void {
+export function useOpenAddProject(): (preferredHostId?: string) => void {
   return useAddProjectFlowStore((state) => state.open);
 }

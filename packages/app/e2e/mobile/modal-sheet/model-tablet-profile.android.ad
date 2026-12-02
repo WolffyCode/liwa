@@ -5,7 +5,7 @@ env APP_ID=sh.paseo.debug
 env PROVIDER_ID=codex
 
 open "${APP_ID}" "${FORM_URL}"
-wait "label=\"Workspace directory\"" 20000
+wait "label=\"Workspace project\"" 20000
 press "id=\"combined-model-selector\""
 wait "id=\"combobox-desktop-container\"" 10000
 # A remembered model opens its provider's list. Return to the provider page first.
@@ -15,8 +15,8 @@ press "id=\"model-provider-${PROVIDER_ID}\""
 wait "id=\"compact-model-list\"" 3000
 # The row's profile action sits inside Android's independent scroll viewport.
 press "id=\"model-create-profile-${PROVIDER_ID}-${PROFILE_MODEL_ID}\""
-wait "text=\"Add agent profile\"" 5000
-# Closing the form keeps the remembered model: the tap did not also select the row.
-back
-wait "id=\"combined-model-selector\" label=\"Select model (${MODEL_LABEL})\"" 3000
+wait "id=\"model-profile-created-toast\"" 5000
+# Undo removes the created profile after selecting the model and closing the picker.
+press "id=\"model-profile-created-undo\""
+wait "id=\"combined-model-selector\"" 3000
 close

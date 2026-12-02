@@ -1,5 +1,6 @@
 import type { ProjectDescriptor, WorkspaceDescriptor } from "@/stores/session-store";
 import { projectDisplayNameFromProjectId } from "@/utils/project-display-name";
+import { compareNames, compareText } from "@/utils/collation";
 
 export interface WorkspaceStructureHostPlacement {
   serverId: string;
@@ -22,17 +23,6 @@ export interface WorkspaceStructureProject {
 
 export interface WorkspaceStructure {
   projects: WorkspaceStructureProject[];
-}
-
-/** An independent chat. It has no display project: its private backing project is omitted. */
-export interface WorkspaceStructureChat {
-  workspaceKey: string;
-  serverId: string;
-  workspaceId: string;
-  /** The private backing project on the chat's host, used only as placement identity. */
-  projectId: string;
-  projectName: string;
-  name: string;
 }
 
 interface WorkspaceStructureSession {
@@ -72,9 +62,6 @@ export function buildWorkspaceStructureProjects(input: {
 
   for (const session of input.sessions) {
     for (const project of session.projects) {
-      // A chat's private project is execution backing, never a project the user chose; its
-      // workspaces have no display project here and come from buildWorkspaceStructureChats.
-      if (project.purpose === "chat") continue;
       projectEntries.push({ serverId: session.serverId, project });
       const sharedKey = project.projectKey ?? null;
       if (sharedKey) {
@@ -128,42 +115,9 @@ export function buildWorkspaceStructureProjects(input: {
     }))
     .sort(
       (left, right) =>
-        left.projectName.localeCompare(right.projectName, undefined, {
-          numeric: true,
-          sensitivity: "base",
-        }) || left.viewKey.localeCompare(right.viewKey),
+        compareNames(left.projectName, right.projectName) ||
+        compareText(left.viewKey, right.viewKey),
     );
-}
-
-/** Independent chats across hosts, most recent human prompt first. */
-export function buildWorkspaceStructureChats(input: {
-  sessions: Pick<WorkspaceStructureSession, "serverId" | "workspaces">[];
-}): WorkspaceStructureChat[] {
-  const chats: Array<{ chat: WorkspaceStructureChat; sortItem: WorkspaceSortItem }> = [];
-  for (const session of input.sessions) {
-    for (const workspace of session.workspaces) {
-      if (workspace.purpose !== "chat") continue;
-      const workspaceKey = `${session.serverId}:${workspace.id}`;
-      chats.push({
-        chat: {
-          workspaceKey,
-          serverId: session.serverId,
-          workspaceId: workspace.id,
-          projectId: workspace.projectId,
-          projectName: workspace.projectCustomName ?? workspace.projectDisplayName,
-          name: workspace.name,
-        },
-        sortItem: {
-          workspaceKey,
-          workspaceName: workspace.name,
-          sortTime: workspaceSortTime(workspace, "lastPrompt"),
-        },
-      });
-    }
-  }
-  return chats
-    .sort((left, right) => compareWorkspaceTimes(left.sortItem, right.sortItem))
-    .map((entry) => entry.chat);
 }
 
 export function createProjectViewKey(
@@ -252,10 +206,8 @@ function getOrCreate<K, V>(map: Map<K, V>, key: K, create: () => V): V {
 
 function compareWorkspaceStructureItems(left: WorkspaceSortItem, right: WorkspaceSortItem): number {
   return (
-    left.workspaceName.localeCompare(right.workspaceName, undefined, {
-      numeric: true,
-      sensitivity: "base",
-    }) || left.workspaceKey.localeCompare(right.workspaceKey)
+    compareNames(left.workspaceName, right.workspaceName) ||
+    compareText(left.workspaceKey, right.workspaceKey)
   );
 }
 

@@ -24,8 +24,7 @@ export function WorkspaceHeaderProjectRow({
 }) {
   const isCompact = useIsCompactFormFactor();
   const hostBadge = useHostBadges({ enabled: isCompact }).get(serverId) ?? null;
-  // A chat has no project to name.
-  const showProject = subtitle.length > 0 && (isSubtitleDistinct || isCompact);
+  const showProject = isSubtitleDistinct || isCompact;
   if (!showProject && !hostBadge) {
     return null;
   }

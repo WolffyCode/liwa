@@ -4,13 +4,21 @@ import {
   CircleGauge,
   FolderPlus,
   GitBranch,
-  Plus,
   Server,
   Settings,
   type LucideIcon,
 } from "lucide-react-native";
 import { useTranslation } from "react-i18next";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import {
   Pressable,
   ScrollView,
@@ -20,18 +28,31 @@ import {
   View,
   type LayoutChangeEvent,
 } from "react-native";
-import { Gesture, ScrollView as GHScrollView } from "react-native-gesture-handler";
+import {
+  Gesture,
+  type GestureType,
+  ScrollView as GHScrollView,
+} from "react-native-gesture-handler";
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
-import { TitlebarDragRegion } from "@/components/desktop/titlebar-drag-region";
+import {
+  TitlebarDragRegion,
+  WINDOW_CONTENT_DATASET,
+} from "@/components/desktop/titlebar-drag-region";
 import { SidebarCloseButton } from "@/components/headers/sidebar-close-button";
 import {
   resolveDesktopSidebarInsetLeft,
+  resolveDesktopSidebarInsetTop,
   resolveDesktopSidebarWidth,
 } from "@/components/desktop-sidebar-layout";
-import { useTopBand, useWindowLayout, resolveDesktopDivisionLayout } from "@/window-layout";
+import {
+  useTopBand,
+  useWindowLayout,
+  useWindowSafeAreaInsets,
+  resolveDesktopDivisionLayout,
+} from "@/window-layout";
 import {
   SIDEBAR_RESIZE_ACTIVATION_OFFSET,
   SIDEBAR_RESIZE_FAIL_OFFSET,
@@ -40,7 +61,8 @@ import { HostPicker } from "@/components/hosts/host-picker";
 import { SidebarDisplayPreferencesMenu } from "@/components/sidebar/display-preferences/menu";
 import { SidebarSeparator } from "@/components/sidebar/sidebar-separator";
 import { SidebarToastRegion } from "@/components/sidebar/sidebar-toast-region";
-import { SidebarNavRows } from "@/components/sidebar/sidebar-nav-rows";
+import { SidebarSelectionHost } from "@/sidebar-selection";
+import { SidebarNavRows, useVisibleSidebarNavItems } from "@/components/sidebar/sidebar-nav-rows";
 import { SidebarFooterIconHighlight } from "@/components/sidebar/sidebar-footer-icon-highlight";
 import { SidebarHelpMenu } from "@/components/sidebar/sidebar-help-menu";
 import { SidebarFooterOverflowMenu } from "@/components/sidebar/sidebar-footer-overflow-menu";
@@ -56,12 +78,7 @@ import {
 } from "@/components/ui/control-geometry";
 import { SidebarResizeHandle } from "@/components/sidebar-resize-handle";
 import { DensityIcon } from "@/components/ui/density-icon";
-import {
-  SidebarSectionAction,
-  SidebarSectionHeader,
-} from "@/components/sidebar/sidebar-section-header";
-import { useOpenNewChat } from "@/chats/new-chat";
-import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
+import { SidebarSectionHeader } from "@/components/sidebar/sidebar-section-header";
 import { Shortcut } from "@/components/ui/shortcut";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { HEADER_INNER_HEIGHT, useIsCompactFormFactor } from "@/constants/layout";
@@ -112,6 +129,7 @@ interface SidebarSharedProps {
   pinnedGroups: PinnedSidebarGroups;
   projects: SidebarProjectEntry[];
   hasProjectsBeforeFilter: boolean;
+  hasActiveProjectFilter: boolean;
   workspaceEntriesByKey: ReadonlyMap<string, SidebarWorkspaceEntry>;
   isInitialLoad: boolean;
   isRevalidating: boolean;
@@ -161,6 +179,7 @@ export const LeftSidebar = memo(function LeftSidebar({
   const { theme } = useUnistyles();
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
+  const windowInsets = useWindowSafeAreaInsets();
   const isCompactLayout = useIsCompactFormFactor();
   const activeWorkspace = useActiveWorkspaceSelection();
   const showMobileAgent = usePanelStore((state) => state.showMobileAgent);
@@ -168,6 +187,7 @@ export const LeftSidebar = memo(function LeftSidebar({
   const {
     projects,
     hasProjectsBeforeFilter,
+    resolvedProjectFilters,
     workspaceEntriesByKey,
     isInitialLoad,
     isRevalidating,
@@ -214,7 +234,7 @@ export const LeftSidebar = memo(function LeftSidebar({
       openSettingsFromSidebar({
         workspace: activeWorkspace,
         isCompact: isCompactLayout,
-        route: buildSettingsHostSectionRoute(serverId, "host"),
+        route: buildSettingsHostSectionRoute(serverId, "daemon"),
       });
     },
     [activeWorkspace, isCompactLayout],
@@ -239,6 +259,7 @@ export const LeftSidebar = memo(function LeftSidebar({
     pinnedGroups,
     projects,
     hasProjectsBeforeFilter,
+    hasActiveProjectFilter: resolvedProjectFilters.length > 0,
     workspaceEntriesByKey,
     isInitialLoad,
     isRevalidating,
@@ -275,7 +296,11 @@ export const LeftSidebar = memo(function LeftSidebar({
           <DesktopSidebar
             {...sharedProps}
             {...handlers}
-            insetsTop={insets.top}
+            insetsTop={resolveDesktopSidebarInsetTop({
+              overlay: desktopOverlay,
+              safeAreaTop: insets.top,
+              windowSafeAreaTop: windowInsets.top,
+            })}
             active={active}
             overlay={desktopOverlay}
           />
@@ -375,10 +400,10 @@ function SidebarHostPicker({
       includeAddHost
       onAddHost={onAddHost}
       showActiveConnection
-      onOpenHostSettings={onOpenHostSettings}
       searchable
+      title={label}
       desktopPlacement="top-start"
-      desktopMinWidth={240}
+      desktopMinWidth={328}
       addHostTestID="sidebar-host-add"
       hostOptionTestID={sidebarHostOptionTestID}
     >
@@ -559,6 +584,7 @@ function MobileSidebar({
   pinnedGroups,
   projects,
   hasProjectsBeforeFilter,
+  hasActiveProjectFilter,
   workspaceEntriesByKey,
   isInitialLoad,
   isRevalidating,
@@ -585,10 +611,6 @@ function MobileSidebar({
   const handleWorkspacePress = useCallback(() => {
     closeSidebar();
   }, [closeSidebar]);
-  const projectsSectionHeader = useMemo(
-    () => <ProjectsSectionHeader onBeforeNavigate={closeSidebar} />,
-    [closeSidebar],
-  );
 
   const closeButton = useMemo(
     () => (
@@ -628,29 +650,7 @@ function MobileSidebar({
     >
       <View style={styles.sidebarContent} pointerEvents="auto">
         <WindowChromeSafeArea placement="below" />
-        {platformIsNative ? (
-          <GHScrollView
-            // Same contract as the workspace list: vertical drags scroll the nav
-            // block, a clear horizontal intent still activates the close pan.
-            simultaneousHandlers={closeGestureRef}
-            style={styles.mobileNavScroll}
-            showsVerticalScrollIndicator={false}
-            alwaysBounceVertical={false}
-            testID="sidebar-nav-scroll"
-          >
-            {navRows}
-          </GHScrollView>
-        ) : (
-          <ScrollView
-            style={styles.mobileNavScroll}
-            showsVerticalScrollIndicator={false}
-            alwaysBounceVertical={false}
-            testID="sidebar-nav-scroll"
-          >
-            {navRows}
-          </ScrollView>
-        )}
-        <SidebarSeparator />
+        <SidebarNavScroll closeGestureRef={closeGestureRef}>{navRows}</SidebarNavScroll>
 
         <SidebarViewSlot dismiss={handleWorkspacePress}>
           <SidebarToastRegion active={active}>
@@ -667,6 +667,7 @@ function MobileSidebar({
                 pinnedGroups={pinnedGroups}
                 projects={projects}
                 hasProjectsBeforeFilter={hasProjectsBeforeFilter}
+                hasActiveProjectFilter={hasActiveProjectFilter}
                 workspaceEntriesByKey={workspaceEntriesByKey}
                 isRefreshing={isManualRefresh && isRevalidating}
                 onRefresh={handleRefresh}
@@ -675,9 +676,10 @@ function MobileSidebar({
                 onImportSession={handleImportSession}
                 parentGestureRef={closeGestureRef}
                 dragGestureHostActive={active}
-                listHeaderComponent={projectsSectionHeader}
+                listHeaderComponent={workspacesSectionHeaderElement}
               />
             )}
+            <SidebarSelectionHost active={active} workspaceEntriesByKey={workspaceEntriesByKey} />
           </SidebarToastRegion>
         </SidebarViewSlot>
 
@@ -694,6 +696,47 @@ function MobileSidebar({
   );
 }
 
+interface SidebarNavScrollProps {
+  closeGestureRef: RefObject<GestureType | undefined>;
+  /** Web only: the viewport emits no window regions (see WINDOW_CONTENT_DATASET). */
+  windowContent?: boolean;
+  children: ReactNode;
+}
+
+// The capped, scrolling nav block shared by the mobile and desktop sidebars, with the
+// divider below it. The divider is a sibling because Unistyles does not patch the
+// gesture-handler ScrollView.
+function SidebarNavScroll({ closeGestureRef, windowContent, children }: SidebarNavScrollProps) {
+  return (
+    <>
+      {platformIsNative ? (
+        <GHScrollView
+          // Same contract as the workspace list: vertical drags scroll the nav
+          // block, a clear horizontal intent still activates the close pan.
+          simultaneousHandlers={closeGestureRef}
+          style={styles.navScroll}
+          showsVerticalScrollIndicator={false}
+          alwaysBounceVertical={false}
+          testID="sidebar-nav-scroll"
+        >
+          {children}
+        </GHScrollView>
+      ) : (
+        <ScrollView
+          dataSet={windowContent ? WINDOW_CONTENT_DATASET : undefined}
+          style={styles.navScroll}
+          showsVerticalScrollIndicator={false}
+          alwaysBounceVertical={false}
+          testID="sidebar-nav-scroll"
+        >
+          {children}
+        </ScrollView>
+      )}
+      <SidebarSeparator testID="sidebar-nav-separator" />
+    </>
+  );
+}
+
 function DesktopSidebar({
   theme,
   workspaceGroups,
@@ -701,6 +744,7 @@ function DesktopSidebar({
   pinnedGroups,
   projects,
   hasProjectsBeforeFilter,
+  hasActiveProjectFilter,
   workspaceEntriesByKey,
   isInitialLoad,
   isRevalidating,
@@ -737,10 +781,6 @@ function DesktopSidebar({
 
   const closeSidebar = usePanelStore((state) => state.showMobileAgent);
   const { gesture: closeGesture, gestureRef: closeGestureRef } = useCloseAgentListGesture(overlay);
-  const projectsSectionHeader = useMemo(
-    () => <ProjectsSectionHeader onBeforeNavigate={closeSidebar} />,
-    [closeSidebar],
-  );
 
   const startWidth = useSharedValue(visibleSidebarWidth);
   const resizeWidth = useSharedValue(visibleSidebarWidth);
@@ -817,12 +857,14 @@ function DesktopSidebar({
     ],
     [insetsTop, insets.bottom, insets.left, overlay, divisionLayout],
   );
-  // Below the window controls' row, or in the top band's place, the first row starts flush.
   const inTopBand = useTopBand() !== null;
-  const sidebarHeaderGroupStyle = useMemo(
-    () => [styles.sidebarHeaderGroup, (ownsTopLeft || inTopBand) && styles.sidebarHeaderGroupFlush],
-    [ownsTopLeft, inTopBand],
-  );
+  // Windows and Linux draw their window controls top-right, so the sidebar has no chrome
+  // row there. The strip above the scrolling rows is then its window drag surface.
+  const showsChromeRow = ownsTopLeft || Boolean(DEV_BUILD_LABEL);
+  // With every top item hidden the sidebar starts at the Workspaces section, as before the
+  // nav scroller existed: no strip above it and no divider below it.
+  const hasNavRows = useVisibleSidebarNavItems().length > 0;
+  const showsDragStrip = hasNavRows && !showsChromeRow && !inTopBand;
   return (
     <MobilePanelOverlay
       panel="agent-list"
@@ -833,7 +875,7 @@ function DesktopSidebar({
       <Animated.View style={desktopSidebarStyle}>
         <View style={desktopSidebarBorderStyle}>
           <View style={styles.sidebarDragArea}>
-            {ownsTopLeft || DEV_BUILD_LABEL ? (
+            {showsChromeRow ? (
               <View style={styles.desktopChromeRow}>
                 <TitlebarDragRegion />
                 {DEV_BUILD_LABEL ? (
@@ -850,11 +892,21 @@ function DesktopSidebar({
                   </View>
                 ) : null}
               </View>
-            ) : (
-              <TitlebarDragRegion />
-            )}
-            <SidebarNavRows style={sidebarHeaderGroupStyle} onBeforeNavigate={closeSidebar} />
+            ) : null}
+            {showsDragStrip ? (
+              <View style={styles.desktopDragStrip} testID="sidebar-nav-drag-strip">
+                <TitlebarDragRegion />
+              </View>
+            ) : null}
           </View>
+          {/* The drag overlay stays above this viewport: Electron does not clip
+              app-region rects to scroll viewports, so a scrolled-out row would
+              still claim its no-drag rect. */}
+          {hasNavRows ? (
+            <SidebarNavScroll closeGestureRef={closeGestureRef} windowContent>
+              <SidebarNavRows style={styles.sidebarHeaderGroup} onBeforeNavigate={closeSidebar} />
+            </SidebarNavScroll>
+          ) : null}
 
           <SidebarViewSlot dismiss={closeSidebar}>
             <SidebarToastRegion active={active}>
@@ -871,6 +923,7 @@ function DesktopSidebar({
                   pinnedGroups={pinnedGroups}
                   projects={projects}
                   hasProjectsBeforeFilter={hasProjectsBeforeFilter}
+                  hasActiveProjectFilter={hasActiveProjectFilter}
                   workspaceEntriesByKey={workspaceEntriesByKey}
                   isRefreshing={isManualRefresh && isRevalidating}
                   onRefresh={handleRefresh}
@@ -879,9 +932,10 @@ function DesktopSidebar({
                   onWorkspacePress={closeSidebar}
                   parentGestureRef={closeGestureRef}
                   dragGestureHostActive={active}
-                  listHeaderComponent={projectsSectionHeader}
+                  listHeaderComponent={workspacesSectionHeaderElement}
                 />
               )}
+              <SidebarSelectionHost active={active} workspaceEntriesByKey={workspaceEntriesByKey} />
             </SidebarToastRegion>
           </SidebarViewSlot>
 
@@ -910,24 +964,9 @@ function DesktopSidebar({
   );
 }
 
-function ProjectsSectionHeader({ onBeforeNavigate }: { onBeforeNavigate: () => void }) {
-  const { t } = useTranslation();
-  const collapsed = useSidebarCollapsedSectionsStore((state) => state.collapsedProjects);
-  const toggleCollapsed = useSidebarCollapsedSectionsStore(
-    (state) => state.toggleProjectsSectionCollapsed,
-  );
-  const openNewChat = useOpenNewChat();
-  const startNewChat = useCallback(() => {
-    onBeforeNavigate();
-    openNewChat();
-  }, [onBeforeNavigate, openNewChat]);
+function WorkspacesSectionHeader() {
   return (
-    <SidebarSectionHeader
-      title={t("sidebar.sections.projects")}
-      collapsed={collapsed}
-      onToggle={toggleCollapsed}
-      testID="sidebar-projects-section-header"
-    >
+    <SidebarSectionHeader title="Workspaces">
       <Tooltip delayDuration={300}>
         <TooltipTrigger asChild>
           <View>
@@ -935,18 +974,16 @@ function ProjectsSectionHeader({ onBeforeNavigate }: { onBeforeNavigate: () => v
           </View>
         </TooltipTrigger>
         <TooltipContent side="bottom" align="center" offset={8}>
-          <IconTooltipContent label={t("sidebar.display.trigger")} />
+          <IconTooltipContent label="Display preferences" />
         </TooltipContent>
       </Tooltip>
-      <SidebarSectionAction
-        icon={Plus}
-        label={t("newWorkspace.title")}
-        onPress={startNewChat}
-        testID="sidebar-projects-new-chat"
-      />
     </SidebarSectionHeader>
   );
 }
+
+// Stable element so the sidebar list's listHeaderComponent prop keeps identity across
+// renders (WorkspacesSectionHeader takes no props).
+const workspacesSectionHeaderElement = <WorkspacesSectionHeader />;
 
 // Static styles for Animated.Views — must NOT use Unistyles dynamic theme to
 // avoid the "Unable to find node on an unmounted component" crash when Unistyles
@@ -959,19 +996,18 @@ const staticStyles = RNStyleSheet.create({
 });
 
 const styles = StyleSheet.create((theme) => ({
+  // The rows start flush: the chrome row, drag strip, or top band above them gives the inset.
   sidebarHeaderGroup: {
-    paddingTop: theme.spacing[2],
     gap: 2,
     paddingBottom: theme.spacing[1.5],
-    borderBottomWidth: 1,
-    borderBottomColor: theme.colors.border,
   },
-  sidebarHeaderGroupFlush: {
-    paddingTop: 0,
+  desktopDragStrip: {
+    position: "relative",
+    height: theme.spacing[2],
   },
   // The nav block caps at half the sidebar; a long item list scrolls inside the
   // cap instead of crowding the workspace list off a short screen.
-  mobileNavScroll: {
+  navScroll: {
     flexGrow: 0,
     flexShrink: 1,
     maxHeight: "50%",

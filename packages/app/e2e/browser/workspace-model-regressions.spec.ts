@@ -9,7 +9,8 @@ import { clickNewChat, gotoWorkspace } from "../support/helpers/launcher";
 import {
   assertNewWorkspaceSidebarAndHeader,
   connectNewWorkspaceDaemonClient,
-  openGlobalNewWorkspaceComposerInProject,
+  expectNewWorkspaceProjectSelected,
+  openGlobalNewWorkspaceComposer,
   selectWorkspaceIsolation,
   submitNewWorkspaceEmpty,
   submitNewWorkspacePrompt,
@@ -268,7 +269,8 @@ test.describe("Workspace model regressions", () => {
 
       await gotoWorkspace(page, seeded.workspaceId);
       await waitForSidebarHydration(page);
-      await openGlobalNewWorkspaceComposerInProject(page, seeded);
+      await openGlobalNewWorkspaceComposer(page);
+      await expectNewWorkspaceProjectSelected(page, seeded.projectDisplayName);
       await selectWorkspaceIsolation(page, "local");
       await submitNewWorkspacePrompt(page, "Fix login bug");
 
@@ -352,7 +354,8 @@ test.describe("Workspace model regressions", () => {
         indicator: "running",
       });
 
-      await openGlobalNewWorkspaceComposerInProject(page, seeded);
+      await openGlobalNewWorkspaceComposer(page);
+      await expectNewWorkspaceProjectSelected(page, seeded.projectDisplayName);
       await selectWorkspaceIsolation(page, "local");
       await submitNewWorkspaceEmpty(page);
 
@@ -467,7 +470,8 @@ test.describe("Workspace model regressions", () => {
         indicator: "needs_input",
       });
 
-      await openGlobalNewWorkspaceComposerInProject(page, seeded);
+      await openGlobalNewWorkspaceComposer(page);
+      await expectNewWorkspaceProjectSelected(page, seeded.projectDisplayName);
       await selectWorkspaceIsolation(page, "local");
       await submitNewWorkspaceEmpty(page);
 
